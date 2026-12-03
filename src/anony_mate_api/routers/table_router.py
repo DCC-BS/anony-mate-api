@@ -6,10 +6,12 @@ for a review; and the file with the reviewed cells written into it.
 """
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Annotated
 
 from dcc_backend_common.fastapi_error_handling import ApiErrorException
 from dcc_backend_common.logger import get_logger
+from dcc_backend_common.usage_tracking import UsageTrackingService
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Request, UploadFile, status
 
@@ -17,7 +19,7 @@ from anony_mate_api.container import Container
 from anony_mate_api.models.error_codes import INVALID_MIME_TYPE
 from anony_mate_api.models.table_models import TableReadOptions, TableRedactOptions, TableRedactOutput, TableWriteInput
 from anony_mate_api.models.tasks import TaskAccepted
-from anony_mate_api.routers._submission import client_key, submit_response
+from anony_mate_api.routers._submission import client_key, submit_response, usage_user_id
 from anony_mate_api.routers.redact_router import _submit, json_form, json_form_openapi
 from anony_mate_api.services.document_conversion_service import DocumentConversionService
 from anony_mate_api.services.table_service import TABLE_SUFFIXES, TableService, table_suffix
@@ -42,6 +44,11 @@ async def _read_table(document_conversion_service: DocumentConversionService, fi
     return content, filename
 
 
+def _file_type(file: UploadFile) -> str:
+    """The upload's suffix without the dot, for usage events: its name is the user's."""
+    return Path(file.filename or "").suffix.lower().lstrip(".")
+
+
 def _running[T](work: Callable[[], Awaitable[T]]) -> Callable[[TaskData], Awaitable[T]]:
     """A job that says it is running, then does work that reports nothing more."""
 
@@ -58,6 +65,7 @@ def create_router(
     document_conversion_service: DocumentConversionService = Provide[Container.document_conversion_service],
     table_service: TableService = Provide[Container.table_service],
     task_store: TaskStore = Provide[Container.task_store],
+    usage_tracking_service: UsageTrackingService = Provide[Container.usage_tracking_service],
 ) -> APIRouter:
     logger.info("Creating table router")
     router: APIRouter = APIRouter(prefix="/anonymize/table", tags=["anonymize"])
@@ -91,6 +99,13 @@ def create_router(
         their values, and the separator a CSV was read with — send another as
         `delimiter` to read it again. Pick the columns from it and send them to
         `POST /anonymize/table/async`."""
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "anonymize.table_layout",
+            usage_user_id(request),
+            file_size=file.size,
+            file_type=_file_type(file),
+        )
         content, filename = await _read_table(document_conversion_service, file)
         return _submit(
             task_store,
@@ -134,6 +149,18 @@ def create_router(
         for a review; `POST /anonymize/table/write/async` writes the reviewed
         cells into the file."""
         logger.info("Queueing table redaction", filename=file.filename, columns=len(options.columns))
+        usage_tracking_service.log_event(
+            "anonymize.table",
+            usage_user_id(request),
+            file_size=file.size,
+            file_type=_file_type(file),
+            column_count=len(options.columns),
+            entity_column_count=sum(column.entity is not None for column in options.columns),
+            entity_type_count=len(options.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(options.blacklist),
+            threshold=options.threshold,
+        )
         content, filename = await _read_table(document_conversion_service, file)
 
         async def run(task: TaskData) -> TableRedactOutput:
@@ -175,6 +202,14 @@ def create_router(
         """Write reviewed cells into a table file.
 
         Only the cells sent change; everything else in the file stays as it is."""
+        usage_tracking_service.log_event(
+            "anonymize.table_write",
+            usage_user_id(request),
+            file_size=file.size,
+            file_type=_file_type(file),
+            output_format=options.format,
+            cell_count=len(options.cells),
+        )
         content, filename = await _read_table(document_conversion_service, file)
         return _submit(
             task_store,
