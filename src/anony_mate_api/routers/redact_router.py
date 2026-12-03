@@ -3,6 +3,7 @@ from typing import Annotated
 
 from dcc_backend_common.fastapi_error_handling import ApiErrorException
 from dcc_backend_common.logger import get_logger
+from dcc_backend_common.usage_tracking import UsageTrackingService
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, params, status
 from pydantic import BaseModel, ValidationError
@@ -20,7 +21,7 @@ from anony_mate_api.models.redact_models import (
     RedactPdfOptions,
 )
 from anony_mate_api.models.tasks import TaskAccepted
-from anony_mate_api.routers._submission import client_key, queue_full_error, submit_response
+from anony_mate_api.routers._submission import client_key, queue_full_error, submit_response, usage_user_id
 from anony_mate_api.services.document_conversion_service import DocumentConversionService
 from anony_mate_api.services.pdf_marking_service import PdfMarkingService
 from anony_mate_api.services.redact_service import RedactService
@@ -216,23 +217,45 @@ def create_router(
     document_conversion_service: DocumentConversionService = Provide[Container.document_conversion_service],
     pdf_marking_service: PdfMarkingService = Provide[Container.pdf_marking_service],
     task_store: TaskStore = Provide[Container.task_store],
+    usage_tracking_service: UsageTrackingService = Provide[Container.usage_tracking_service],
 ) -> APIRouter:
     logger.info("Creating redact router")
     router: APIRouter = APIRouter(prefix="/anonymize", tags=["anonymize"])
 
     @router.post("/", summary="Anonymize text")
-    async def redact(payload: RedactInput) -> RedactOutput:
+    async def redact(payload: RedactInput, request: Request) -> RedactOutput:
         """Redact one text and wait for the result.
 
         Every detection above the confidence threshold is replaced by a
         `[label:id]` placeholder."""
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "anonymize.text",
+            usage_user_id(request),
+            text_length=len(payload.text),
+            async_task=False,
+            entity_type_count=len(payload.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(payload.blacklist),
+            threshold=payload.threshold,
+        )
         return await redact_service.redact(payload)
 
     @router.post("/batch", summary="Anonymize text batch")
-    async def redact_batch(payload: RedactBatchInput) -> list[RedactOutput]:
+    async def redact_batch(payload: RedactBatchInput, request: Request) -> list[RedactOutput]:
         """Redact several texts in one call and wait for the results.
 
         One output per input text, in the same order."""
+        usage_tracking_service.log_event(
+            "anonymize.text_batch",
+            usage_user_id(request),
+            text_count=len(payload.texts),
+            text_length=sum(len(text) for text in payload.texts),
+            entity_type_count=len(payload.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(payload.blacklist),
+            threshold=payload.threshold,
+        )
         return await redact_service.redact_batch(payload)
 
     @router.post(
@@ -247,6 +270,16 @@ def create_router(
         Returns a `task_id` (202) for a background job; how to poll and
         collect the result is described under "Tasks and resources" in the
         overview."""
+        usage_tracking_service.log_event(
+            "anonymize.text",
+            usage_user_id(request),
+            text_length=len(payload.text),
+            async_task=True,
+            entity_type_count=len(payload.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(payload.blacklist),
+            threshold=payload.threshold,
+        )
 
         async def run(task: TaskData) -> RedactOutput:
             def report(progress: float | None) -> None:
@@ -298,6 +331,17 @@ def create_router(
         The result is collected through the task endpoints — see "Tasks and
         resources" in the overview."""
         logger.info("Queueing document redaction", filename=file.filename, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "anonymize.document",
+            usage_user_id(request),
+            file_size=file.size,
+            content_type=file.content_type,
+            entity_type_count=len(options.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(options.blacklist),
+            threshold=options.threshold,
+        )
 
         # The upload is consumed here: the request body is gone by the time the
         # background task runs.
@@ -363,6 +407,17 @@ Only PDFs are accepted."""
         The result is collected through the task endpoints — see "Tasks and
         resources" in the overview."""
         logger.info("Queueing PDF redaction", filename=file.filename, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "anonymize.pdf",
+            usage_user_id(request),
+            file_size=file.size,
+            marked_pdf=options.marked_pdf,
+            entity_type_count=len(options.entity_types),
+            # Words from the user's documents: only their number is logged.
+            blacklist_count=len(options.blacklist),
+            threshold=options.threshold,
+        )
 
         upload = await document_conversion_service.prepare_upload(file)
         return _submit(
@@ -408,6 +463,13 @@ Only PDFs are accepted."""
         `<name>.markiert.pdf`, collected through the task endpoints (see
         "Tasks and resources" in the overview)."""
         logger.info("Queueing annotated PDF", filename=file.filename, size=file.size, marks=len(options.annotations))
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "anonymize.pdf_annotate",
+            usage_user_id(request),
+            file_size=file.size,
+            mark_count=len(options.annotations),
+        )
 
         upload = await document_conversion_service.prepare_upload(file)
         return _submit(

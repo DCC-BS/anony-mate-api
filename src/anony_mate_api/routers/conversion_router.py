@@ -7,13 +7,14 @@ markdown text, ready to be redacted.
 import asyncio
 
 from dcc_backend_common.logger import get_logger
+from dcc_backend_common.usage_tracking import UsageTrackingService
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Request, UploadFile
 
 from anony_mate_api.container import Container
 from anony_mate_api.models.conversion import ConversionResult
 from anony_mate_api.models.tasks import TaskAccepted
-from anony_mate_api.routers._submission import client_key, queue_full_error, submit_response
+from anony_mate_api.routers._submission import client_key, queue_full_error, submit_response, usage_user_id
 from anony_mate_api.services.document_conversion_service import DocumentConversionService
 from anony_mate_api.services.task_store import QueueFullError, TaskData, TaskStore
 
@@ -24,6 +25,7 @@ logger = get_logger("conversion_router")
 def create_router(
     document_conversion_service: DocumentConversionService = Provide[Container.document_conversion_service],
     task_store: TaskStore = Provide[Container.task_store],
+    usage_tracking_service: UsageTrackingService = Provide[Container.usage_tracking_service],
 ) -> APIRouter:
     logger.info("Creating conversion router")
     router: APIRouter = APIRouter(prefix="/convert", tags=["convert"])
@@ -36,6 +38,14 @@ def create_router(
         disconnects it is cancelled. For large documents prefer
         `POST /convert/doc/async`."""
         logger.info("Converting document", filename=file.filename, content_type=file.content_type, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
+        usage_tracking_service.log_event(
+            "convert.document",
+            usage_user_id(request),
+            file_size=file.size,
+            content_type=file.content_type,
+            async_task=False,
+        )
 
         task = asyncio.create_task(document_conversion_service.convert(file))
 
@@ -64,6 +74,13 @@ def create_router(
         overview. The conversion has no fraction, only started/pending and
         the queue position."""
         logger.info("Queueing document conversion", filename=file.filename, size=file.size)
+        usage_tracking_service.log_event(
+            "convert.document",
+            usage_user_id(request),
+            file_size=file.size,
+            content_type=file.content_type,
+            async_task=True,
+        )
 
         # The upload is consumed here: the request body is gone by the time the
         # background task runs.
