@@ -228,6 +228,7 @@ def create_router(
 
         Every detection above the confidence threshold is replaced by a
         `[label:id]` placeholder."""
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
         usage_tracking_service.log_event(
             "anonymize.text",
             usage_user_id(request),
@@ -330,6 +331,7 @@ def create_router(
         The result is collected through the task endpoints — see "Tasks and
         resources" in the overview."""
         logger.info("Queueing document redaction", filename=file.filename, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
         usage_tracking_service.log_event(
             "anonymize.document",
             usage_user_id(request),
@@ -405,6 +407,7 @@ Only PDFs are accepted."""
         The result is collected through the task endpoints — see "Tasks and
         resources" in the overview."""
         logger.info("Queueing PDF redaction", filename=file.filename, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
         usage_tracking_service.log_event(
             "anonymize.pdf",
             usage_user_id(request),
@@ -460,6 +463,7 @@ Only PDFs are accepted."""
         `<name>.markiert.pdf`, collected through the task endpoints (see
         "Tasks and resources" in the overview)."""
         logger.info("Queueing annotated PDF", filename=file.filename, size=file.size, marks=len(options.annotations))
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
         usage_tracking_service.log_event(
             "anonymize.pdf_annotate",
             usage_user_id(request),

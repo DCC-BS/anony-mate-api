@@ -38,6 +38,7 @@ def create_router(
         disconnects it is cancelled. For large documents prefer
         `POST /convert/doc/async`."""
         logger.info("Converting document", filename=file.filename, content_type=file.content_type, size=file.size)
+        # Logged on receipt, before the queue can refuse it: see usage_user_id.
         usage_tracking_service.log_event(
             "convert.document",
             usage_user_id(request),

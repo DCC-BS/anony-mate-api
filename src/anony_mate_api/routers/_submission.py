@@ -37,6 +37,10 @@ def usage_user_id(request: Request) -> str | None:
     the dashboards count browsers rather than people. Unlike ``client_key``
     there is no fallback to the peer address: an IP address is personal data
     and must not reach the usage logs, even hashed.
+
+    Usage events count requests received, not tasks accepted: each route logs
+    before its work starts, so a request later refused (queue full, oversized
+    upload) is still counted as the user's attempt.
     """
     header = request.headers.get(CLIENT_HEADER)
     return header[:128] if header else None
