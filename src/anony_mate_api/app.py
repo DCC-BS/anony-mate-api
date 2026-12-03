@@ -19,12 +19,13 @@ from pydantic_core import PydanticUndefined
 from structlog.stdlib import BoundLogger
 
 from anony_mate_api.container import Container
-from anony_mate_api.models import conversion, gliner_models, redact_models, tasks
+from anony_mate_api.models import conversion, gliner_models, redact_models, table_models, tasks
 from anony_mate_api.routers import (
     blacklist_router,
     conversion_router,
     entity_types_router,
     redact_router,
+    table_router,
     task_router,
 )
 from anony_mate_api.utils.app_config import AppConfig
@@ -157,6 +158,7 @@ def _register_form_option_schemas(app: FastAPI) -> None:
         obj.__name__: obj
         for module in (
             redact_models,
+            table_models,
             conversion,
             tasks,
             gliner_models,
@@ -181,6 +183,11 @@ def _register_form_option_schemas(app: FastAPI) -> None:
             # references itself.
             redact_models.DocumentRedactOutput,
             redact_models.PdfAnnotationsOutput,
+            table_models.TableReadOptions,
+            table_models.TableRedactOptions,
+            table_models.TableWriteInput,
+            table_models.TableLayout,
+            table_models.TableRedactOutput,
         ):
             model_schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
             for name, sub_schema in model_schema.pop("$defs", {}).items():
@@ -227,7 +234,7 @@ def _configure_container(app: FastAPI, logger: BoundLogger) -> Container:
     """
     logger.debug("Configuring dependency injection container")
     container = Container()
-    container.wire(modules=[redact_router, entity_types_router, conversion_router, task_router])
+    container.wire(modules=[redact_router, table_router, entity_types_router, conversion_router, task_router])
     container.check_dependencies()
     logger.debug("Dependency injection configured")
     app.state.container = container
@@ -240,6 +247,7 @@ def _register_routes(app: FastAPI, logger: BoundLogger) -> None:
     """
     logger.debug("Registering API routers")
     app.include_router(redact_router.create_router())
+    app.include_router(table_router.create_router())
     app.include_router(entity_types_router.create_router())
     app.include_router(blacklist_router.create_router())
     app.include_router(conversion_router.create_router())
