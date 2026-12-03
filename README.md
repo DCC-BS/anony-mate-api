@@ -78,6 +78,7 @@ Environment variables are validated using Varlock schemas (`.env.schema`, `.env.
 | `GLINER_API_BASE_URL` / `GLINER_PORT` | GLiNER service URL / port | `http://localhost:8081` | URL / port |
 | `DOCLING_URL` / `DOCLING_API_PORT` | Docling API URL / port | `http://localhost:5001/v1` | URL / port |
 | `LLM_API_KEY` | API key for the LLM (required in prod) | - | string (sensitive) |
+| `HMAC_SECRET` | Secret that pseudonymizes the client id in usage events (required in prod) | `dev-hmac-secret` outside prod | string (sensitive) |
 | **Docling Tuning** | | | |
 | `DOCLING_CONVERSION_TIMEOUT_SECONDS` | Wait for a conversion to finish (large scanned PDFs take minutes) | `1800` | number |
 | `DOCLING_PDF_BACKEND` | PDF parsing backend; only docling-parse yields word boxes for marking | `dlparse_v4` | enum |

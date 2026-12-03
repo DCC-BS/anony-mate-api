@@ -30,6 +30,18 @@ def client_key(request: Request) -> str:
     return request.client.host if request.client else "anonymous"
 
 
+def usage_user_id(request: Request) -> str | None:
+    """The id usage events are counted under, before pseudonymization.
+
+    The frontend's ``X-Client-Id`` is a random id kept per browser profile, so
+    the dashboards count browsers rather than people. Unlike ``client_key``
+    there is no fallback to the peer address: an IP address is personal data
+    and must not reach the usage logs, even hashed.
+    """
+    header = request.headers.get(CLIENT_HEADER)
+    return header[:128] if header else None
+
+
 def queue_full_error(error: QueueFullError) -> ApiErrorException:
     """Turn a full queue into a 429 the caller can retry."""
     logger.warning("Rejecting submission, queue full", lane=error.lane, max_queued=error.max_queued)

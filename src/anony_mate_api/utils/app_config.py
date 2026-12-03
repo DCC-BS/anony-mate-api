@@ -15,6 +15,9 @@ class AppConfig(LlmConfig):
         description="The URL for LLM health check API", default="http://localhost:8001/health"
     )
 
+    # from_env still demands HMAC_SECRET; the default only spares configs built in code.
+    hmac_secret: str = Field(description="Secret that pseudonymizes the client id in usage events", default="none")
+
     gliner_api_base_url: str = Field(description="The Glen base API url")
     gliner_api_key: str = Field(description="The Gliner API key")
     gliner_use_binary_upload: bool = Field(
@@ -123,6 +126,7 @@ class AppConfig(LlmConfig):
             llm_model=get_env_or_throw("LLM_MODEL"),
             llm_health_check_url=get_env_or_throw("LLM_HEALTH_CHECK_URL"),
             environment=os.getenv("ENVIRONMENT", "production"),
+            hmac_secret=get_env_or_throw("HMAC_SECRET"),
             gliner_api_base_url=get_env_or_throw("GLINER_API_BASE_URL"),
             gliner_task_timeout_seconds=float(os.getenv("GLINER_TASK_TIMEOUT_SECONDS", "3600.0")),
             gliner_http_timeout_seconds=float(os.getenv("GLINER_HTTP_TIMEOUT_SECONDS", "600.0")),
@@ -164,6 +168,7 @@ class AppConfig(LlmConfig):
             llm_model={self.llm_model},
             llm_health_check_url={self.llm_health_check_url},
             environment={self.environment},
+            hmac_secret={log_secret(self.hmac_secret)},
             gliner_api_base_url={self.gliner_api_base_url},
             gliner_task_timeout_seconds={self.gliner_task_timeout_seconds},
             gliner_http_timeout_seconds={self.gliner_http_timeout_seconds},
