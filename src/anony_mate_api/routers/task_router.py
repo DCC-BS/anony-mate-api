@@ -5,6 +5,8 @@ connection open, so the client polls here rather than waiting through a proxy
 that would cut a long request.
 """
 
+from urllib.parse import quote
+
 from dcc_backend_common.fastapi_error_handling import ApiErrorException
 from dcc_backend_common.logger import get_logger
 from dependency_injector.wiring import Provide, inject
@@ -14,8 +16,10 @@ from anony_mate_api.container import Container
 from anony_mate_api.models.error_codes import TASK_NOT_FOUND
 from anony_mate_api.models.marked_pdf import MarkedPdf, PdfAnnotations
 from anony_mate_api.models.redact_models import PdfAnnotationsOutput
+from anony_mate_api.models.table_models import TableFile
 from anony_mate_api.models.tasks import TaskState
 from anony_mate_api.routers._submission import resource_response
+from anony_mate_api.services.table_service import TABLE_MEDIA_TYPES
 from anony_mate_api.services.task_store import TaskStore
 
 logger = get_logger("task_router")
@@ -77,7 +81,9 @@ def create_router(task_store: TaskStore = Provide[Container.task_store]) -> APIR
             "DocumentRedactOutput",
             "ConversionResult",
             "PdfAnnotationsOutput",
-            pdf=True,
+            "TableLayout",
+            "TableRedactOutput",
+            files=["application/pdf", *TABLE_MEDIA_TYPES],
         ),
     )
     async def resource(resource_id: str) -> object:
@@ -86,7 +92,7 @@ def create_router(task_store: TaskStore = Provide[Container.task_store]) -> APIR
         The result is delivered exactly this one time and then deleted. Redacted
         text and document conversions come back as JSON; a marked PDF comes
         back as the PDF file itself, with the number of marks on it in the
-        `X-Mark-Count` header."""
+        `X-Mark-Count` header; a written table as the file itself."""
         found, result = task_store.take_resource(resource_id)
         if not found:
             raise ApiErrorException({
@@ -102,6 +108,18 @@ def create_router(task_store: TaskStore = Provide[Container.task_store]) -> APIR
                 headers={
                     "Content-Disposition": f'attachment; filename="{result.filename}"',
                     "X-Mark-Count": str(result.marks),
+                },
+            )
+
+        if isinstance(result, TableFile):
+            # A table is named after its upload, in any script: the name goes
+            # percent-encoded (RFC 6266), with a plain ASCII fallback beside it.
+            fallback = "".join(char if " " <= char <= "~" and char not in '"\\' else "_" for char in result.filename)
+            return Response(
+                content=result.content,
+                media_type=result.media_type,
+                headers={
+                    "Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(result.filename)}"
                 },
             )
 
