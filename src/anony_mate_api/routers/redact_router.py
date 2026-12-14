@@ -36,11 +36,13 @@ def json_form(model: type[BaseModel], description: str) -> params.Depends:
     Multipart forms only carry flat name/value pairs, so structured input
     arrives as one JSON string. This keeps the endpoint's parameter typed as
     the model and answers invalid JSON with a 422 instead of a 500.
+    It may also come as a file part, which is not capped at 1 MB like a field.
     """
 
-    async def parse(options: Annotated[str, Form(description=description)]) -> BaseModel:
+    async def parse(options: Annotated[str | UploadFile, Form(description=description)]) -> BaseModel:
+        text = options if isinstance(options, str) else await options.read()
         try:
-            return model.model_validate_json(options)
+            return model.model_validate_json(text)
         except ValidationError as exc:
             raise HTTPException(422, detail=exc.errors(include_url=False)) from exc
 
