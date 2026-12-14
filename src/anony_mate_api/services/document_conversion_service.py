@@ -178,6 +178,17 @@ class DocumentConversionService:
         self._reject_oversized(len(content), filename)
         return content, filename, content_type
 
+    async def read_upload(self, file: UploadFile) -> tuple[bytes, str]:
+        """Read an upload within the size limit, for a route that checks the file type itself.
+
+        Raises:
+            ApiErrorException: If the upload is larger than the configured limit.
+        """
+        self._reject_oversized(file.size, file.filename)
+        content = await file.read()
+        self._reject_oversized(len(content), file.filename)
+        return content, file.filename or "uploaded_document"
+
     def _reject_oversized(self, size: int | None, filename: str | None) -> None:
         limit = self.config.max_upload_bytes
         if size is None or size <= limit:

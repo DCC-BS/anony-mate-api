@@ -407,7 +407,8 @@ class RedactService:
             "threshold": threshold,
         }
         response = await self._request("/batch_extract_entities", body)
-        return [GlinerResponse.model_validate(item) for item in response.json()]
+        # Gliner streams JSON Lines: one result per text, in the order sent.
+        return [GlinerResponse.model_validate_json(line) for line in response.text.splitlines() if line.strip()]
 
     def _redact_single(
         self,

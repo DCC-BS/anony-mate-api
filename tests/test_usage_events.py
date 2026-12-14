@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from anony_mate_api.container import Container
 from anony_mate_api.models.conversion import ConversionResult
 from anony_mate_api.models.redact_models import RedactOutput
-from anony_mate_api.routers import conversion_router, redact_router
+from anony_mate_api.routers import conversion_router, redact_router, table_router
 from anony_mate_api.routers._submission import CLIENT_HEADER
 
 ACTION_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
@@ -36,6 +36,7 @@ def usage() -> MagicMock:
 def conversion_service() -> MagicMock:
     service = MagicMock()
     service.prepare_upload = AsyncMock(return_value=(b"%PDF", "brief.pdf", "application/pdf"))
+    service.read_upload = AsyncMock(return_value=(b"Name\nMax Mustermann\n", "kunden.csv"))
     service.convert = AsyncMock(return_value=ConversionResult(text=PERSONAL_TEXT))
     return service
 
@@ -62,6 +63,14 @@ def client(usage: MagicMock, conversion_service: MagicMock) -> TestClient:
     app.include_router(
         conversion_router.create_router(
             document_conversion_service=conversion_service,
+            task_store=task_store,
+            usage_tracking_service=usage,
+        )
+    )
+    app.include_router(
+        table_router.create_router(
+            document_conversion_service=conversion_service,
+            table_service=MagicMock(),
             task_store=task_store,
             usage_tracking_service=usage,
         )
@@ -189,3 +198,38 @@ def test_container_builds_the_usage_tracking_service() -> None:
     service = Container().usage_tracking_service()
 
     assert isinstance(service, UsageTrackingService)
+
+
+CSV = {"file": ("kunden.csv", b"Name\nMax Mustermann\n", "text/csv")}
+
+
+def test_anonymize_table_layout(client: TestClient, usage: MagicMock) -> None:
+    response = client.post("/anonymize/table/layout/async", files=CSV, data={"options": "{}"}, headers=HEADERS)
+
+    assert response.status_code == 202
+    action, user_id, fields = _only_event(usage)
+    assert (action, user_id, fields["file_type"]) == ("anonymize.table_layout", "browser-1", "csv")
+    assert "kunden.csv" not in fields.values()
+
+
+def test_anonymize_table(client: TestClient, usage: MagicMock) -> None:
+    options = json.dumps({
+        "entity_types": ["person"],
+        "blacklist": ["Basel"],
+        "columns": [{"sheet": "CSV", "index": 0, "entity": "person"}, {"sheet": "CSV", "index": 1}],
+    })
+    response = client.post("/anonymize/table/async", files=CSV, data={"options": options}, headers=HEADERS)
+
+    assert response.status_code == 202
+    action, _, fields = _only_event(usage)
+    assert action == "anonymize.table"
+    assert (fields["column_count"], fields["entity_column_count"], fields["blacklist_count"]) == (2, 1, 1)
+
+
+def test_anonymize_table_write(client: TestClient, usage: MagicMock) -> None:
+    options = json.dumps({"format": "csv", "cells": [{"sheet": "CSV", "row": 1, "column": 0, "text": "Person-1"}]})
+    response = client.post("/anonymize/table/write/async", files=CSV, data={"options": options}, headers=HEADERS)
+
+    assert response.status_code == 202
+    action, _, fields = _only_event(usage)
+    assert (action, fields["output_format"], fields["cell_count"]) == ("anonymize.table_write", "csv", 1)

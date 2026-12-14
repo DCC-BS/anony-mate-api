@@ -1,6 +1,6 @@
 [project]
 name = "anony-mate-api"
-version = "0.1.7"
+version = "0.2.0"
 description = "Tool for anonymize textTool for anonymize text"
 authors = [
     {name = "Data Competence Center Basel-Stadt", email = "dcc@bs.ch"},
@@ -25,6 +25,12 @@ dependencies = [
     "pypdf>=6.19.0",
     # The HTTP client the redaction and conversion services call docling and gliner with.
     "httpx>=0.28.0",
+    # Table files, read and written in their own format: .xlsx/.xlsm, legacy .xls (read only), .parquet.
+    "openpyxl>=3.1.5",
+    "xlrd>=2.0.2",
+    "pyarrow>=26.0.1",
+    # openpyxl parses a workbook's XML safely (no entity expansion) only when this is installed.
+    "defusedxml>=0.7.1",
 ]
 
 [project.urls]

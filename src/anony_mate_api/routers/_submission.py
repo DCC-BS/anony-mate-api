@@ -4,6 +4,8 @@ Both submitting endpoints need the same two things: who is asking, so the queue
 can serve clients in turn, and a sensible answer when the queue is full.
 """
 
+from collections.abc import Iterable
+
 from dcc_backend_common.fastapi_error_handling import ApiErrorException
 from dcc_backend_common.logger import get_logger
 from fastapi import Request, status
@@ -84,19 +86,19 @@ def submit_response(result: str) -> dict:
     }
 
 
-def resource_response(*json_refs: str, pdf: bool = False) -> dict:
+def resource_response(*json_refs: str, files: Iterable[str] = ()) -> dict:
     """OpenAPI ``responses`` for what the resource endpoint can hand out.
 
-    Each ref is the component schema of a possible JSON result; with
-    ``pdf`` the result may also be the PDF file itself.
+    Each ref is the component schema of a possible JSON result; each of
+    ``files`` is the media type of a file the result may also be.
     """
     content: dict = {}
     if json_refs:
         content["application/json"] = {
             "schema": {"oneOf": [{"$ref": f"#/components/schemas/{ref}"} for ref in json_refs]}
         }
-    if pdf:
-        content["application/pdf"] = {"schema": {"type": "string", "format": "binary"}}
+    for media_type in sorted(files):
+        content[media_type] = {"schema": {"type": "string", "format": "binary"}}
     return {
         "200": {
             "description": (

@@ -351,20 +351,26 @@ def test_redact_batch_returns_one_output_per_text() -> None:
         assert request.url.path == "/batch_extract_entities"
         body = json.loads(request.content)
         assert body["texts"] == ["Herr Mueller.", "Frau Holzer."]
-        return _json_response([
+        lines = [
             {
                 "entities": {
                     "person": [{"text": "Mueller", "confidence": 0.99, "start": 5, "end": 12}],
                 },
-                "progress": None,
+                "progress": {"current": 1, "length": 2, "progress": 0.5},
             },
             {
                 "entities": {
                     "person": [{"text": "Holzer", "confidence": 0.99, "start": 5, "end": 11}],
                 },
-                "progress": None,
+                "progress": {"current": 2, "length": 2, "progress": 1.0},
             },
-        ])
+        ]
+        # Gliner streams the batch as JSON Lines.
+        return httpx.Response(
+            200,
+            content="\n".join(json.dumps(line) for line in lines) + "\n",
+            headers={"content-type": "application/jsonl"},
+        )
 
     async def scenario() -> list[str]:
         service = _service(handler)

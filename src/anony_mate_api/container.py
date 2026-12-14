@@ -4,6 +4,7 @@ from dependency_injector import containers, providers
 from anony_mate_api.services.document_conversion_service import DocumentConversionService
 from anony_mate_api.services.pdf_marking_service import PdfMarkingService
 from anony_mate_api.services.redact_service import RedactService
+from anony_mate_api.services.table_service import TableService
 from anony_mate_api.services.task_store import LaneConfig, TaskStore
 from anony_mate_api.utils.app_config import AppConfig
 
@@ -48,3 +49,4 @@ class Container(containers.DeclarativeContainer):
         redact_service=redact_service,
         author=app_config.provided.mark_author,
     )
+    table_service: providers.Singleton[TableService] = providers.Singleton(TableService, redact_service=redact_service)

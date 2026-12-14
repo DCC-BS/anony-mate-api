@@ -35,7 +35,8 @@ Every `(async)` endpoint works the same way:
    (see its **200** response): a redacted text or a document conversion
    arrives as JSON; a marked PDF arrives as the PDF file itself (its
    download name ends in `.markiert.pdf`, and the `X-Mark-Count` header
-   carries the number of marks).
+   carries the number of marks); a written table arrives as the file
+   itself (its download name ends in `.anonymisiert.<suffix>`).
 
 Task and resource ids are plain strings — anyone who has one can poll or
 collect it, so treat them as secrets if the results are sensitive.
@@ -53,6 +54,13 @@ collect it, so treat them as secrets if the results are sensitive.
 - **PDF review** — `POST /anonymize/pdf/annotate/async` writes reviewed marks
   onto the PDF itself, so the redaction happens in the document, not only in
   the extracted text.
+- **Table** — a .csv, .xlsx, .xlsm, .xls or .parquet file goes through three
+  tasks. `POST /anonymize/table/layout/async` reads its sheets and columns
+  (the first row is the header). `POST /anonymize/table/async` takes the
+  columns picked from it — each either one entity type throughout, replaced
+  whole, or free text scanned cell by cell — and returns their values with
+  every detection. `POST /anonymize/table/write/async` writes the reviewed
+  cells into the file, in its own format or as CSV.
 
 ## Notes
 
