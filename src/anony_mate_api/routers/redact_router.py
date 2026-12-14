@@ -1,3 +1,4 @@
+import zlib
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
@@ -29,6 +30,26 @@ from anony_mate_api.services.task_store import QueueFullError, TaskData, TaskSto
 
 logger = get_logger("redact_router")
 
+#: The most a gzipped options part may inflate to.
+OPTIONS_MAX_BYTES = 256 * 1024 * 1024
+#: Tells zlib to read a gzip header and trailer.
+GZIP_WBITS = 16 + zlib.MAX_WBITS
+
+
+async def _read_options(options: UploadFile) -> bytes:
+    """The options file's JSON, unzipped when it came gzipped, refused past the inflated size limit."""
+    content = await options.read()
+    if not (options.filename or "").endswith(".gz"):
+        return content
+    inflater = zlib.decompressobj(wbits=GZIP_WBITS)
+    try:
+        text = inflater.decompress(content, OPTIONS_MAX_BYTES)
+    except zlib.error as exc:
+        raise HTTPException(422, detail="The options are not valid gzip") from exc
+    if inflater.unconsumed_tail:
+        raise HTTPException(413, detail=f"The options inflate past {OPTIONS_MAX_BYTES} bytes")
+    return text
+
 
 def json_form(model: type[BaseModel], description: str) -> params.Depends:
     """Parse a JSON-encoded form field into ``model``.
@@ -36,11 +57,12 @@ def json_form(model: type[BaseModel], description: str) -> params.Depends:
     Multipart forms only carry flat name/value pairs, so structured input
     arrives as one JSON string. This keeps the endpoint's parameter typed as
     the model and answers invalid JSON with a 422 instead of a 500.
-    It may also come as a file part, which is not capped at 1 MB like a field.
+    It may also come as a file part, which is not capped at 1 MB like a field,
+    and gzipped when its name ends in ``.gz``.
     """
 
     async def parse(options: Annotated[str | UploadFile, Form(description=description)]) -> BaseModel:
-        text = options if isinstance(options, str) else await options.read()
+        text = options if isinstance(options, str) else await _read_options(options)
         try:
             return model.model_validate_json(text)
         except ValidationError as exc:

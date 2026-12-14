@@ -1,3 +1,4 @@
+import gzip
 import json
 from typing import Annotated
 
@@ -38,6 +39,20 @@ def test_options_past_the_form_field_limit_arrive_as_a_file() -> None:
     response = _client().post("/upload", files={**FILE, "options": ("options.json", options, "application/json")})
 
     assert response.json() == 200_000
+
+
+def test_gzipped_options_are_unzipped() -> None:
+    options = gzip.compress(json.dumps({"cells": ["Person-1"] * 200_000}).encode())
+
+    response = _client().post("/upload", files={**FILE, "options": ("options.json.gz", options, "application/gzip")})
+
+    assert response.json() == 200_000
+
+
+def test_options_that_are_no_gzip_are_refused() -> None:
+    response = _client().post("/upload", files={**FILE, "options": ("options.json.gz", b"{}", "application/gzip")})
+
+    assert response.status_code == 422
 
 
 def test_invalid_options_are_refused() -> None:
