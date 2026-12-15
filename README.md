@@ -94,6 +94,8 @@ Environment variables are validated using Varlock schemas (`.env.schema`, `.env.
 | `REDACTION_MAX_CONCURRENT` / `REDACTION_MAX_QUEUED` | Concurrent / queued redactions before 429 | `32` / `256` | number |
 | `TASK_ABANDONED_AFTER_SECONDS` | Drop a queued task nobody has polled for | `60` | number |
 | `MAX_UPLOAD_BYTES` | Largest accepted upload | `104857600` (100 MB) | number |
+| `MAX_HELD_BYTES` | Most memory all jobs may hold for uploads and uncollected results | `4294967296` (4 GB) | number |
+| `MAX_HELD_BYTES_PER_CLIENT` | The same bound for one client | `536870912` (512 MB) | number |
 | **Marked PDFs** | | | |
 | `MARK_AUTHOR` | Author written into every redaction mark | `Anonymate` | string |
 

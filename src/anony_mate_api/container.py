@@ -27,6 +27,8 @@ class Container(containers.DeclarativeContainer):
         TaskStore,
         ttl_seconds=app_config.provided.task_result_ttl_seconds,
         abandoned_after_seconds=app_config.provided.task_abandoned_after_seconds,
+        max_held_bytes=app_config.provided.max_held_bytes,
+        max_held_bytes_per_client=app_config.provided.max_held_bytes_per_client,
         lanes=providers.Dict(
             convert=providers.Factory(
                 LaneConfig,

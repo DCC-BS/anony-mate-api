@@ -179,3 +179,71 @@ def test_a_failing_job_does_not_cost_the_lane_a_worker() -> None:
         return ran
 
     assert asyncio.run(scenario()) == ["afterwards"]
+
+
+def test_refuses_a_client_past_its_share_of_held_memory() -> None:
+    async def scenario() -> None:
+        store = TaskStore(max_held_bytes=1000, max_held_bytes_per_client=100)
+
+        async def work(_task: object) -> None:
+            await asyncio.sleep(0)
+
+        _ = store.submit(work, client="a", held_bytes=60)
+
+        with pytest.raises(QueueFullError, match="for this client"):
+            _ = store.submit(work, client="a", held_bytes=60)
+        _ = store.submit(work, client="b", held_bytes=60)
+
+    asyncio.run(scenario())
+
+
+def test_refuses_anyone_once_the_store_holds_its_limit() -> None:
+    async def scenario() -> None:
+        store = TaskStore(max_held_bytes=100, max_held_bytes_per_client=100)
+
+        async def work(_task: object) -> None:
+            await asyncio.sleep(0)
+
+        _ = store.submit(work, client="a", held_bytes=60)
+
+        with pytest.raises(QueueFullError, match="in all"):
+            _ = store.submit(work, client="b", held_bytes=60)
+
+    asyncio.run(scenario())
+
+
+def test_collecting_a_result_frees_its_memory() -> None:
+    async def scenario() -> None:
+        store = TaskStore(max_held_bytes_per_client=100)
+        store.start()
+
+        async def work(_task: object) -> str:
+            return "done"
+
+        task = store.submit(work, client="a", held_bytes=60)
+        await _settle()
+        with pytest.raises(QueueFullError):
+            _ = store.submit(work, client="a", held_bytes=60)
+
+        assert task.resource_id is not None
+        _ = store.take_resource(task.resource_id)
+        _ = store.submit(work, client="a", held_bytes=60)
+        await store.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_job_frees_its_memory() -> None:
+    async def scenario() -> None:
+        store = TaskStore(max_held_bytes_per_client=100)
+        store.start()
+
+        async def failing(_task: object) -> None:
+            raise RuntimeError("docling down")
+
+        _ = store.submit(failing, client="a", held_bytes=60)
+        await _settle()
+        _ = store.submit(failing, client="a", held_bytes=60)
+        await store.stop()
+
+    asyncio.run(scenario())

@@ -50,7 +50,7 @@ def usage_user_id(request: Request) -> str | None:
 
 def queue_full_error(error: QueueFullError) -> ApiErrorException:
     """Turn a full queue into a 429 the caller can retry."""
-    logger.warning("Rejecting submission, queue full", lane=error.lane, max_queued=error.max_queued)
+    logger.warning("Rejecting submission, queue full", lane=error.lane, reason=str(error))
     return ApiErrorException({
         "errorId": TASK_QUEUE_FULL,
         "status": status.HTTP_429_TOO_MANY_REQUESTS,

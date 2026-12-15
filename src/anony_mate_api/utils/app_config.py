@@ -103,6 +103,14 @@ class AppConfig(LlmConfig):
         description="Largest accepted upload; queued documents are held in memory until converted",
         default=100 * 1024 * 1024,
     )
+    max_held_bytes: int = Field(
+        description="Most memory all jobs together may hold for uploads and uncollected results",
+        default=4 * 1024 * 1024 * 1024,
+    )
+    max_held_bytes_per_client: int = Field(
+        description="Most memory one client's jobs may hold for uploads and uncollected results",
+        default=512 * 1024 * 1024,
+    )
     task_abandoned_after_seconds: float = Field(
         description="A queued task nobody has polled for this long is dropped before it runs",
         default=60.0,
@@ -154,6 +162,8 @@ class AppConfig(LlmConfig):
             redaction_max_concurrent=int(os.getenv("REDACTION_MAX_CONCURRENT", "32")),
             redaction_max_queued=int(os.getenv("REDACTION_MAX_QUEUED", "256")),
             max_upload_bytes=int(os.getenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024))),
+            max_held_bytes=int(os.getenv("MAX_HELD_BYTES", str(4 * 1024 * 1024 * 1024))),
+            max_held_bytes_per_client=int(os.getenv("MAX_HELD_BYTES_PER_CLIENT", str(512 * 1024 * 1024))),
             task_abandoned_after_seconds=float(os.getenv("TASK_ABANDONED_AFTER_SECONDS", "60.0")),
             task_result_ttl_seconds=float(os.getenv("TASK_RESULT_TTL_SECONDS", "3600.0")),
         )
@@ -189,6 +199,8 @@ class AppConfig(LlmConfig):
             redaction_max_concurrent={self.redaction_max_concurrent},
             redaction_max_queued={self.redaction_max_queued},
             max_upload_bytes={self.max_upload_bytes},
+            max_held_bytes={self.max_held_bytes},
+            max_held_bytes_per_client={self.max_held_bytes_per_client},
             task_abandoned_after_seconds={self.task_abandoned_after_seconds},
             task_result_ttl_seconds={self.task_result_ttl_seconds},
         )

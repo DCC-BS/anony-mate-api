@@ -36,7 +36,7 @@ def test_client_key_truncates_overlong_header() -> None:
 
 
 def test_queue_full_error_is_a_429() -> None:
-    error = QueueFullError("convert", 16)
+    error = QueueFullError("convert", "16 waiting")
     api_error = queue_full_error(error)
 
     assert api_error.error_response["errorId"] == TASK_QUEUE_FULL

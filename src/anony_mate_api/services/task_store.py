@@ -16,6 +16,10 @@ Lanes drain round-robin over the clients waiting in them rather than in plain
 arrival order, so one client queueing twenty documents cannot park everyone
 else behind it.
 
+Every job holds its upload in memory until its result is collected, and the
+result is about as large. The bytes held are capped per client and in all, so
+no caller can fill the process's memory by queueing or by never collecting.
+
 State lives in the worker process, so a caller has to keep polling the instance
 that accepted the submission. That is the same contract docling's async API
 has; behind a load balancer it needs a single replica or sticky sessions.
@@ -46,12 +50,11 @@ DEFAULT_ABANDONED_AFTER_SECONDS = 60.0
 
 
 class QueueFullError(Exception):
-    """Raised when a lane's backlog is full and the work cannot be accepted."""
+    """Raised when the store cannot take the work now; the caller may retry later."""
 
-    def __init__(self, lane: str, max_queued: int) -> None:
-        super().__init__(f"queue for {lane!r} is full ({max_queued} waiting)")
+    def __init__(self, lane: str, reason: str) -> None:
+        super().__init__(f"queue for {lane!r} is full: {reason}")
         self.lane = lane
-        self.max_queued = max_queued
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,9 @@ class TaskData:
 
     id: str
     lane: str = DEFAULT_LANE
+    client: str = "anonymous"
+    #: Memory the job holds for its upload and then its result, until collected.
+    held_bytes: int = 0
     status: TaskStatus = "pending"
     #: Fraction done in [0, 1], or None while the job cannot report it.
     progress: float | None = None
@@ -167,8 +173,12 @@ class TaskStore:
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
         lanes: dict[str, LaneConfig] | None = None,
         abandoned_after_seconds: float = DEFAULT_ABANDONED_AFTER_SECONDS,
+        max_held_bytes: int | None = None,
+        max_held_bytes_per_client: int | None = None,
     ) -> None:
         self._ttl_seconds = ttl_seconds
+        self._max_held_bytes = max_held_bytes
+        self._max_held_bytes_per_client = max_held_bytes_per_client
         self._abandoned_after_seconds = abandoned_after_seconds
         self._lane_configs = dict(lanes or {})
         self._lane_configs.setdefault(DEFAULT_LANE, LaneConfig(workers=8, max_queued=256))
@@ -205,6 +215,7 @@ class TaskStore:
         work: Callable[[TaskData], Awaitable[Any]],
         lane: str = DEFAULT_LANE,
         client: str = "anonymous",
+        held_bytes: int = 0,
     ) -> TaskData:
         """Queue ``work`` and return its task, already pollable.
 
@@ -213,25 +224,41 @@ class TaskStore:
                 progress while it runs. Its return value becomes the resource.
             lane: Which limit this work runs under.
             client: Who submitted it, so the lane can drain clients fairly.
+            held_bytes: The upload's size, held until the result is collected.
 
         Returns:
             The task, waiting or running depending on how busy the lane is.
 
         Raises:
-            QueueFullError: If the lane's backlog is already full.
+            QueueFullError: If the lane's backlog is already full, or the job
+                would hold more memory than the client or the store may.
         """
         self._expire()
 
         target = self._lanes.get(lane) or self._lanes[DEFAULT_LANE]
         if target.size >= target.config.max_queued:
             logger.warning("Refusing submission, lane full", lane=target.name, waiting=target.size)
-            raise QueueFullError(target.name, target.config.max_queued)
+            raise QueueFullError(target.name, f"{target.config.max_queued} waiting")
+        self._check_held_bytes(target.name, client, held_bytes)
 
-        task = TaskData(id=uuid.uuid4().hex, lane=target.name)
+        task = TaskData(id=uuid.uuid4().hex, lane=target.name, client=client, held_bytes=held_bytes)
         self._tasks[task.id] = task
         target.append(client, _Waiting(task=task, work=work))
         self._refresh_positions(target)
         return task
+
+    def _check_held_bytes(self, lane: str, client: str, held_bytes: int) -> None:
+        """Refuse a job that would hold more memory than allowed, in all or for its client."""
+        held = sum(task.held_bytes for task in self._tasks.values())
+        if self._max_held_bytes is not None and held + held_bytes > self._max_held_bytes:
+            logger.warning("Refusing submission, store holds too much", lane=lane, held_bytes=held)
+            raise QueueFullError(lane, f"{held} bytes held in all")
+
+        held_by_client = sum(task.held_bytes for task in self._tasks.values() if task.client == client)
+        limit = self._max_held_bytes_per_client
+        if limit is not None and held_by_client + held_bytes > limit:
+            logger.warning("Refusing submission, client holds too much", lane=lane, held_bytes=held_by_client)
+            raise QueueFullError(lane, f"{held_by_client} bytes held for this client")
 
     async def _worker(self, lane: _Lane) -> None:
         """Take one job at a time from ``lane`` and run it to completion.
@@ -275,6 +302,7 @@ class TaskStore:
         task.status = "failed"
         task.error = "abandoned by the caller"
         task.queue_position = None
+        task.held_bytes = 0
         task.touch()
 
     async def _run(self, task: TaskData, work: Callable[[TaskData], Awaitable[Any]]) -> None:
@@ -287,12 +315,14 @@ class TaskStore:
         except asyncio.CancelledError:
             task.status = "failed"
             task.error = "cancelled"
+            task.held_bytes = 0
             task.touch()
             raise
         except Exception as error:
             logger.exception("Task failed", task_id=task.id)
             task.status = "failed"
             task.error = str(error)
+            task.held_bytes = 0
         else:
             resource_id = uuid.uuid4().hex
             self._resources[resource_id] = result

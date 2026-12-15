@@ -112,6 +112,7 @@ def create_router(
             _running(lambda: table_service.layout(content, filename, options.delimiter)),
             DEFAULT_LANE,
             client_key(request),
+            len(content),
         )
 
     @router.post(
@@ -172,7 +173,7 @@ def create_router(
             task.touch()
             return await table_service.redact(content, filename, options, report)
 
-        return _submit(task_store, run, "redact", client_key(request))
+        return _submit(task_store, run, "redact", client_key(request), len(content))
 
     @router.post(
         "/write/async",
@@ -216,6 +217,7 @@ def create_router(
             _running(lambda: table_service.write(content, filename, options)),
             DEFAULT_LANE,
             client_key(request),
+            len(content),
         )
 
     logger.info("table router configured")

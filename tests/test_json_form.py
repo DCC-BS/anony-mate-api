@@ -2,10 +2,12 @@ import gzip
 import json
 from typing import Annotated
 
+import pytest
 from fastapi import FastAPI, UploadFile
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from anony_mate_api.routers import redact_router
 from anony_mate_api.routers.redact_router import json_form
 
 
@@ -53,6 +55,25 @@ def test_options_that_are_no_gzip_are_refused() -> None:
     response = _client().post("/upload", files={**FILE, "options": ("options.json.gz", b"{}", "application/gzip")})
 
     assert response.status_code == 422
+
+
+def test_options_past_the_limit_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redact_router, "OPTIONS_MAX_BYTES", 1024)
+    options = json.dumps({"cells": ["Person-1"] * 1000}).encode()
+
+    response = _client().post("/upload", files={**FILE, "options": ("options.json", options, "application/json")})
+
+    assert response.status_code == 413
+
+
+def test_gzipped_options_that_inflate_past_the_limit_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redact_router, "OPTIONS_MAX_BYTES", 1024)
+    options = gzip.compress(json.dumps({"cells": ["Person-1"] * 1000}).encode())
+    assert len(options) < 1024
+
+    response = _client().post("/upload", files={**FILE, "options": ("options.json.gz", options, "application/gzip")})
+
+    assert response.status_code == 413
 
 
 def test_invalid_options_are_refused() -> None:

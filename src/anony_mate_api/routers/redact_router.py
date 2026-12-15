@@ -30,15 +30,18 @@ from anony_mate_api.services.task_store import QueueFullError, TaskData, TaskSto
 
 logger = get_logger("redact_router")
 
-#: The most a gzipped options part may inflate to.
-OPTIONS_MAX_BYTES = 256 * 1024 * 1024
+#: The most an options part may hold, unpacked: the changed cells of a
+#: table of about a million cells.
+OPTIONS_MAX_BYTES = 64 * 1024 * 1024
 #: Tells zlib to read a gzip header and trailer.
 GZIP_WBITS = 16 + zlib.MAX_WBITS
 
 
 async def _read_options(options: UploadFile) -> bytes:
-    """The options file's JSON, unzipped when it came gzipped, refused past the inflated size limit."""
-    content = await options.read()
+    """The options file's JSON, unzipped when it came gzipped, refused past `OPTIONS_MAX_BYTES`."""
+    content = await options.read(OPTIONS_MAX_BYTES + 1)
+    if len(content) > OPTIONS_MAX_BYTES:
+        raise HTTPException(413, detail=f"The options are larger than {OPTIONS_MAX_BYTES} bytes")
     if not (options.filename or "").endswith(".gz"):
         return content
     inflater = zlib.decompressobj(wbits=GZIP_WBITS)
@@ -48,6 +51,8 @@ async def _read_options(options: UploadFile) -> bytes:
         raise HTTPException(422, detail="The options are not valid gzip") from exc
     if inflater.unconsumed_tail:
         raise HTTPException(413, detail=f"The options inflate past {OPTIONS_MAX_BYTES} bytes")
+    if not inflater.eof:
+        raise HTTPException(422, detail="The options are not valid gzip")
     return text
 
 
@@ -222,6 +227,7 @@ def _submit(
     run: Callable[[TaskData], Awaitable[object]],
     lane: str,
     client: str,
+    held_bytes: int,
 ) -> TaskAccepted:
     """Puts a job in its lane and answers with where to poll it.
 
@@ -229,7 +235,7 @@ def _submit(
     this exchange.
     """
     try:
-        task = task_store.submit(run, lane=lane, client=client)
+        task = task_store.submit(run, lane=lane, client=client, held_bytes=held_bytes)
     except QueueFullError as error:
         raise queue_full_error(error) from error
     return TaskAccepted(task_id=task.id)
@@ -312,7 +318,7 @@ def create_router(
 
             return await redact_service.redact(payload, report)
 
-        return _submit(task_store, run, "redact", client_key(request))
+        return _submit(task_store, run, "redact", client_key(request), len(payload.text))
 
     @router.post(
         "/file/async",
@@ -380,6 +386,7 @@ def create_router(
             _document_job(document_conversion_service, redact_service, upload, options),
             "convert",
             client_key(request),
+            len(upload[0]),
         )
 
     @router.post(
@@ -449,6 +456,7 @@ Only PDFs are accepted."""
             _marking_job(pdf_marking_service, upload, options),
             "convert",
             client_key(request),
+            len(upload[0]),
         )
 
     @router.post(
@@ -501,6 +509,7 @@ Only PDFs are accepted."""
             _annotate_job(pdf_marking_service, upload, options),
             "convert",
             client_key(request),
+            len(upload[0]),
         )
 
     logger.info("redact router configured")

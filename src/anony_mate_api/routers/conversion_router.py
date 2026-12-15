@@ -103,7 +103,7 @@ def create_router(
             )
 
         try:
-            task = task_store.submit(run, lane="convert", client=client_key(request))
+            task = task_store.submit(run, lane="convert", client=client_key(request), held_bytes=len(content))
         except QueueFullError as error:
             raise queue_full_error(error) from error
 
