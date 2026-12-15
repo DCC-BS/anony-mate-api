@@ -57,6 +57,9 @@ SAMPLES = 3
 #: Cells a table file may hold. A workbook is a ZIP, so a small upload can unpack
 #: to millions of cells; past this it is refused rather than read into memory.
 MAX_CELLS = 2_000_000
+#: Bytes a workbook or Parquet file may unpack to. The cells are only counted as
+#: they are read, and a few long strings can unpack to gigabytes before that.
+MAX_UNPACKED_BYTES = 512 * 1024 * 1024
 #: The separators a CSV is looked for with.
 DELIMITERS = ",;\t|"
 
@@ -161,8 +164,30 @@ def _xls_value(cell: xlrd.sheet.Cell, datemode: int) -> object:
     return cell.value
 
 
+def _refuse_unpacking_past_limit(content: bytes, suffix: str) -> None:
+    """Refuse a workbook or Parquet file that declares more than `MAX_UNPACKED_BYTES` unpacked.
+
+    The sizes are the ones the file declares: a ZIP entry stops at its declared size, and
+    Parquet allocates by its pages' declared sizes, so neither unpacks past them.
+
+    Raises:
+        ValueError: If it does.
+    """
+    if suffix in (".xlsx", ".xlsm"):
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            unpacked = sum(entry.file_size for entry in archive.infolist())
+    elif suffix == ".parquet":
+        metadata = pq.ParquetFile(io.BytesIO(content)).metadata
+        unpacked = sum(metadata.row_group(index).total_byte_size for index in range(metadata.num_row_groups))
+    else:
+        return
+    if unpacked > MAX_UNPACKED_BYTES:
+        raise ValueError(f"The table unpacks to more than {MAX_UNPACKED_BYTES:,} bytes")
+
+
 def _read(content: bytes, suffix: str, delimiter: str | None) -> tuple[dict[str, Grid], str | None]:
     """Every sheet of a table file as text, and the separator a CSV was read with."""
+    _refuse_unpacking_past_limit(content, suffix)
     if suffix == ".csv":
         rows, delimiter, _, _ = _csv_rows(content, delimiter)
         return {"CSV": _tidy(rows)}, delimiter

@@ -229,6 +229,25 @@ def test_a_table_past_the_cell_limit_is_refused(monkeypatch: pytest.MonkeyPatch)
         _run(lambda tables: tables.layout(_workbook(), "kunden.xlsx"))
 
 
+def test_a_workbook_that_unpacks_past_the_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    workbook = _workbook()
+    with zipfile.ZipFile(io.BytesIO(workbook)) as archive:
+        unpacked = sum(entry.file_size for entry in archive.infolist())
+    monkeypatch.setattr(table_service, "MAX_UNPACKED_BYTES", unpacked - 1)
+
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        _run(lambda tables: tables.layout(workbook, "kunden.xlsx"))
+
+
+def test_a_parquet_file_that_unpacks_past_the_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    buffer = io.BytesIO()
+    pq.write_table(pa.table({"name": ["Hans Frei" * 1000] * 100}), buffer, compression="zstd")
+    monkeypatch.setattr(table_service, "MAX_UNPACKED_BYTES", len(buffer.getvalue()) * 2)
+
+    with pytest.raises(ValueError, match="unpacks to more than"):
+        _run(lambda tables: tables.layout(buffer.getvalue(), "kunden.parquet"))
+
+
 def test_a_sheet_name_cannot_lead_out_of_the_folder_a_zip_is_unpacked_into() -> None:
     workbook = openpyxl.Workbook()
     workbook.active.title = "Daten"
